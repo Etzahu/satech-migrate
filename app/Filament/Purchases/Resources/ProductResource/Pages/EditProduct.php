@@ -37,6 +37,13 @@ class EditProduct extends EditRecord
             Action::make('Capturar respuesta')
                 ->visible(fn (): bool => $this->record->status === 'pendiente')
                 ->modalHeading('Enviar respuesta')
+                ->modalDescription(function (): ?string {
+                    $count = ProductResource::similarProducts($this->data['name'] ?? $this->record->name, $this->record)->count();
+
+                    return $count > 0
+                        ? ProductResource::similarProductsHeading($count).'. Revísalos en el formulario antes de responder.'
+                        : null;
+                })
                 ->color('success')
                 ->schema([
                     Select::make('response')

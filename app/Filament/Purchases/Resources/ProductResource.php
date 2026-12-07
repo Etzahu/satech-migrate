@@ -6,6 +6,8 @@ use App\Filament\Purchases\Resources\ProductResource\Pages;
 use App\Models\Brand;
 use App\Models\CategoryFamily;
 use App\Models\Product;
+use App\Services\ProductSimilarity\ProductSimilarityFinder;
+use App\Services\ProductSimilarity\SimilarProduct;
 use Filament\Actions;
 use Filament\Forms;
 use Filament\Forms\Components\Textarea;
@@ -16,6 +18,7 @@ use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
 use Filament\Tables;
+use Filament\Tables\Contracts\HasTable;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
@@ -59,6 +62,19 @@ class ProductResource extends Resource
     {
         return $form
             ->schema([
+                Schemas\Components\Callout::make(fn (Get $get, Product $record): string => self::similarProductsHeading(self::similarProducts($get('name'), $record)->count()))
+                    ->description(fn (Get $get, Product $record): string => self::similarProductsDescription(self::similarProducts($get('name'), $record)->count(), $record))
+                    ->status(fn (Get $get, Product $record): string => self::similarProducts($get('name'), $record)->isEmpty() ? 'success' : 'warning')
+                    ->footer([
+                        Schemas\Components\View::make('filament.purchases.similar-products')
+                            ->viewData(fn (Get $get, Product $record): array => [
+                                'matches' => self::similarProducts($get('name'), $record),
+                                'acknowledgedIds' => $record->acknowledgedSimilarProductIds(),
+                            ])
+                            ->visible(fn (Get $get, Product $record): bool => self::similarProducts($get('name'), $record)->isNotEmpty()),
+                    ])
+                    ->visible(fn (string $operation, ?Product $record): bool => $operation === 'edit' && $record?->status === 'pendiente')
+                    ->columnSpanFull(),
                 Schemas\Components\Section::make('')
                     ->schema([
                         Forms\Components\TextInput::make('code')
@@ -125,6 +141,7 @@ class ProductResource extends Resource
                             ->required()
                             ->maxLength(600)
                             ->rows(8)
+                            ->live(onBlur: true)
                             ->columnSpanFull(),
                         Forms\Components\Select::make('unit_id')
                             ->label('Unidad de medida')
@@ -150,6 +167,15 @@ class ProductResource extends Resource
                     ->searchable(),
                 Tables\Columns\TextColumn::make('status')
                     ->label('Estatus'),
+                Tables\Columns\TextColumn::make('similar_products')
+                    ->label('Similares')
+                    ->tooltip('Productos/servicios parecidos en el catálogo de la empresa')
+                    ->state(fn (Product $record): ?int => $record->status === 'pendiente'
+                        ? self::similarProducts($record->name, $record)->count()
+                        : null)
+                    ->badge()
+                    ->color(fn (?int $state): string => $state ? 'warning' : 'success')
+                    ->visible(fn (HasTable $livewire): bool => ($livewire->activeTab ?? null) === 'pendiente'),
                 Tables\Columns\TextColumn::make('type_purchase')
                     ->label('Tipo')
                     ->badge()
@@ -219,6 +245,41 @@ class ProductResource extends Resource
         return [
             //
         ];
+    }
+
+    /**
+     * Productos/servicios del catálogo de la empresa de la solicitud que se
+     * parecen a su descripción, sin contarse a sí misma.
+     *
+     * @return Collection<int, SimilarProduct>
+     */
+    public static function similarProducts(?string $description, Product $request): Collection
+    {
+        return app(ProductSimilarityFinder::class)->find($description, (int) $request->company_id, $request->id);
+    }
+
+    public static function similarProductsHeading(int $count): string
+    {
+        return match ($count) {
+            0 => 'Sin productos/servicios similares en el catálogo',
+            1 => 'Hay 1 producto/servicio similar en el catálogo',
+            default => "Hay {$count} productos/servicios similares en el catálogo",
+        };
+    }
+
+    private static function similarProductsDescription(int $count, Product $request): string
+    {
+        if ($count === 0) {
+            return 'No se encontró nada parecido entre lo aprobado ni entre las solicitudes pendientes de la empresa.';
+        }
+
+        $acknowledgedCount = count($request->acknowledgedSimilarProductIds());
+
+        if ($acknowledgedCount > 0) {
+            return "Al capturar, el solicitante vio {$acknowledgedCount} ".($acknowledgedCount === 1 ? 'similar' : 'similares').' y confirmó que lo que pide es diferente. Revísalos antes de aprobar o rechazar.';
+        }
+
+        return 'Revísalos antes de aprobar o rechazar: podría ser un duplicado.';
     }
 
     public static function getPages(): array

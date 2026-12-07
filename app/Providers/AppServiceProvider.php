@@ -7,6 +7,9 @@ use App\Models\User;
 use App\Observers\PurchaseOrderObserver;
 use App\Observers\UserObserver;
 use App\Policies\MailLogPolicy;
+use App\Services\ProductSimilarity\CompanyCatalogCandidateSource;
+use App\Services\ProductSimilarity\DescriptionNormalizer;
+use App\Services\ProductSimilarity\ProductSimilarityFinder;
 use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Select;
 use Filament\Schemas\Components\Form;
@@ -32,7 +35,13 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        // Por petición: el catálogo cargado se reutiliza entre los campos del
+        // formulario, pero no sobrevive a la petición bajo Octane. Para sumar
+        // un buscador (Meilisearch) basta con agregar otra fuente a la lista.
+        $this->app->scoped(ProductSimilarityFinder::class, fn (): ProductSimilarityFinder => new ProductSimilarityFinder(
+            new DescriptionNormalizer,
+            [new CompanyCatalogCandidateSource],
+        ));
     }
 
     /**

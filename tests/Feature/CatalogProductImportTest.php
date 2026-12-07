@@ -209,9 +209,11 @@ class CatalogProductImportTest extends TestCase
 
     public function test_import_action_registers_products_and_sends_one_summary_email(): void
     {
+        // Dos filas que no se parecen entre sí ni al catálogo: se importan sin
+        // pedir confirmación.
         $file = $this->upload([
             ["Pintura blanca {$this->marker}", $this->unit->name, 'Producto'],
-            ["Pintura negra {$this->marker}", $this->unit->name, 'Producto'],
+            ["Brocha de cerda {$this->marker}", $this->unit->name, 'Producto'],
         ]);
 
         Livewire::test(ListProducts::class)
@@ -247,6 +249,102 @@ class CatalogProductImportTest extends TestCase
         Mail::assertNothingSent();
     }
 
+    public function test_rows_similar_to_the_catalog_are_shown_before_registering_anything(): void
+    {
+        $existing = $this->catalogProduct("Tornillo zafirino 1/8 {$this->marker}");
+
+        $result = $this->import([
+            ["Brocha de cerda {$this->marker}", $this->unit->name, 'Producto'],
+            ["Tornillos zafirinos de 1/8 {$this->marker}", $this->unit->name, 'Producto'],
+        ]);
+
+        $this->assertCount(0, $result['products']);
+        $this->assertSame([], $result['errors']);
+        $this->assertCount(0, $this->importedProducts()->where('status', 'pendiente'), 'Se registró algo sin que el solicitante revisara los similares.');
+
+        $this->assertSame([3], array_column($result['similarities'], 'row'));
+        $this->assertContains([
+            'description' => $existing->name,
+            'source' => 'En catálogo',
+            'code' => 'TEST-SIM',
+            'percentage' => $result['similarities'][0]['matches'][0]['percentage'],
+            'measuresDiffer' => false,
+        ], $result['similarities'][0]['matches']);
+    }
+
+    public function test_rows_similar_to_another_row_of_the_file_are_shown(): void
+    {
+        $result = $this->import([
+            ["Tornillo zafirino 1/8 {$this->marker}", $this->unit->name, 'Producto'],
+            ["Pintura blanca {$this->marker}", $this->unit->name, 'Producto'],
+            ["Tornillos zafirinos de 1/8 {$this->marker}", $this->unit->name, 'Producto'],
+        ]);
+
+        $this->assertCount(0, $result['products']);
+        $this->assertSame([4], array_column($result['similarities'], 'row'));
+        $this->assertSame(['Fila 2 del archivo'], array_column($result['similarities'][0]['matches'], 'source'));
+    }
+
+    public function test_acknowledged_similar_rows_are_registered_with_what_the_requester_saw(): void
+    {
+        $existing = $this->catalogProduct("Tornillo zafirino 1/8 {$this->marker}");
+
+        $result = $this->import([
+            ["Tornillos zafirinos de 1/8 {$this->marker}", $this->unit->name, 'Producto'],
+        ], similarProductsAcknowledged: true);
+
+        $this->assertCount(1, $result['products']);
+        $this->assertSame([], $result['similarities']);
+        $this->assertContains($existing->id, $result['products']->first()->refresh()->acknowledgedSimilarProductIds());
+    }
+
+    public function test_import_action_asks_to_confirm_similar_rows_and_then_registers_them(): void
+    {
+        $this->catalogProduct("Tornillo zafirino 1/8 {$this->marker}");
+        $file = $this->upload([
+            ["Tornillos zafirinos de 1/8 {$this->marker}", $this->unit->name, 'Producto'],
+        ]);
+
+        $page = Livewire::test(ListProducts::class)
+            ->mountAction('importFromExcel')
+            ->assertFormFieldHidden('acknowledge_similar_products')
+            ->fillForm(['file' => $file])
+            ->callMountedAction()
+            ->assertNotified('Revisa los productos/servicios similares')
+            ->assertActionMounted('importFromExcel')
+            ->assertMountedActionModalSee(['1 fila se parece a productos/servicios existentes', 'Fila 2:', 'En catálogo'])
+            ->assertFormFieldVisible('acknowledge_similar_products');
+
+        $this->assertCount(0, $this->importedProducts()->where('status', 'pendiente'));
+        Mail::assertNothingSent();
+
+        $page->callMountedAction()
+            ->assertHasFormErrors(['acknowledge_similar_products' => 'accepted']);
+
+        $page->fillForm(['acknowledge_similar_products' => true])
+            ->callMountedAction()
+            ->assertHasNoFormErrors()
+            ->assertNotified('Se registró 1 elemento');
+
+        $this->assertCount(1, $this->importedProducts()->where('status', 'pendiente'));
+        Mail::assertSent(CatalogBulkNotification::class, 1);
+    }
+
+    public function test_uploading_another_file_forgets_the_similarities_already_confirmed(): void
+    {
+        $this->catalogProduct("Tornillo zafirino 1/8 {$this->marker}");
+        $similarRow = [["Tornillos zafirinos de 1/8 {$this->marker}", $this->unit->name, 'Producto']];
+
+        Livewire::test(ListProducts::class)
+            ->mountAction('importFromExcel')
+            ->fillForm(['file' => $this->upload($similarRow)])
+            ->callMountedAction()
+            ->assertFormFieldVisible('acknowledge_similar_products')
+            ->fillForm(['file' => $this->upload($similarRow)])
+            ->assertSet('importSimilarities', [])
+            ->assertFormFieldHidden('acknowledge_similar_products');
+    }
+
     public function test_import_action_requires_a_file(): void
     {
         Livewire::test(ListProducts::class)
@@ -265,11 +363,24 @@ class CatalogProductImportTest extends TestCase
     /**
      * @param  list<list<string>>  $rows
      * @param  list<string>  $headers
-     * @return array{products: Collection<int, Product>, errors: list<string>}
+     * @return array{products: Collection<int, Product>, errors: list<string>, similarities: list<array<string, mixed>>}
      */
-    private function import(array $rows, array $headers = self::HEADERS): array
+    private function import(array $rows, array $headers = self::HEADERS, bool $similarProductsAcknowledged = false): array
     {
-        return (new CatalogProductImport)->import($this->excel($rows, $headers), $this->companyId, $this->requester->id);
+        return (new CatalogProductImport)->import($this->excel($rows, $headers), $this->companyId, $this->requester->id, $similarProductsAcknowledged);
+    }
+
+    private function catalogProduct(string $name): Product
+    {
+        return Product::create([
+            'name' => $name,
+            'code' => 'TEST-SIM',
+            'status' => 'aprobado',
+            'type_purchase' => 'proveeduria',
+            'company_id' => $this->companyId,
+            'unit_id' => $this->unit->id,
+            'requester_id' => $this->requester->id,
+        ]);
     }
 
     /**

@@ -4,16 +4,20 @@ namespace App\Filament\Purchases\Resources\RequestIncorporation;
 
 use App\Filament\Purchases\Resources\RequestIncorporation\CatalogResource\Pages;
 use App\Models\Product;
+use App\Services\ProductSimilarity\ProductSimilarityFinder;
+use App\Services\ProductSimilarity\SimilarProduct;
 use Filament\Actions;
 use Filament\Forms;
 use Filament\Forms\Components\SpatieMediaLibraryFileUpload;
 use Filament\Infolists;
 use Filament\Resources\Resource;
 use Filament\Schemas;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Tables;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use Spatie\MediaLibrary\Support\MediaStream;
 
@@ -54,11 +58,43 @@ class CatalogResource extends Resource
             ->schema([
                 Schemas\Components\Section::make('Información general')
                     ->schema([
-                        Forms\Components\Textarea::make('name')
-                            ->label('Descripción del producto/servicio')
-                            ->required()
-                            ->maxLength(600)
-                            ->rows(8)
+                        // Descripción a la izquierda y, a su lado, lo que se
+                        // parece en el catálogo; en pantallas chicas, uno abajo
+                        // del otro.
+                        Schemas\Components\Grid::make(['default' => 1, 'lg' => 2])
+                            ->schema([
+                                Forms\Components\Textarea::make('name')
+                                    ->label('Descripción del producto/servicio')
+                                    ->required()
+                                    ->maxLength(600)
+                                    ->rows(8)
+                                    ->live(onBlur: true),
+                                Schemas\Components\Group::make([
+                                    Schemas\Components\Text::make('Al terminar de escribir la descripción verás aquí si ya hay productos/servicios parecidos en el catálogo.')
+                                        ->color('gray')
+                                        ->visible(fn (Get $get): bool => blank($get('name'))),
+                                    Schemas\Components\Callout::make('Sin productos/servicios similares')
+                                        ->description('No encontramos nada parecido en el catálogo ni en las solicitudes pendientes.')
+                                        ->success()
+                                        ->visible(fn (Get $get): bool => filled($get('name')) && self::similarProducts($get('name'))->isEmpty()),
+                                    Schemas\Components\Callout::make(fn (Get $get): string => self::similarProductsHeading(self::similarProducts($get('name'))->count()))
+                                        ->description('Revisa si lo que necesitas ya está en el catálogo o ya fue solicitado. Si es diferente, confírmalo para continuar.')
+                                        ->warning()
+                                        ->footer([
+                                            Schemas\Components\View::make('filament.purchases.similar-products')
+                                                ->viewData(fn (Get $get): array => ['matches' => self::similarProducts($get('name'))]),
+                                        ])
+                                        ->visible(fn (Get $get): bool => self::similarProducts($get('name'))->isNotEmpty()),
+                                    Forms\Components\Checkbox::make('acknowledge_similar_products')
+                                        ->label('Revisé los productos/servicios similares y lo que solicito es diferente')
+                                        ->accepted()
+                                        ->validationMessages([
+                                            'accepted' => 'Confirma que revisaste los productos/servicios similares para continuar.',
+                                        ])
+                                        ->dehydrated(false)
+                                        ->visible(fn (Get $get): bool => self::similarProducts($get('name'))->isNotEmpty()),
+                                ]),
+                            ])
                             ->columnSpanFull(),
                         Forms\Components\Select::make('unit_id')
                             ->label('Unidad de medida')
@@ -193,6 +229,24 @@ class CatalogResource extends Resource
 
                 Actions\ViewAction::make(),
             ]);
+    }
+
+    /**
+     * Productos/servicios del catálogo de la empresa en sesión que se parecen a
+     * la descripción capturada.
+     *
+     * @return Collection<int, SimilarProduct>
+     */
+    public static function similarProducts(?string $description): Collection
+    {
+        return app(ProductSimilarityFinder::class)->find($description, (int) session()->get('company_id'));
+    }
+
+    public static function similarProductsHeading(int $count): string
+    {
+        return $count === 1
+            ? 'Encontramos 1 producto/servicio similar'
+            : "Encontramos {$count} productos/servicios similares";
     }
 
     private static function statusLabel(?string $status): string

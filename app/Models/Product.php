@@ -35,6 +35,7 @@ class Product extends Model implements HasMedia
         'category_family_id',
         'requester_id',
         'registered_user_id',
+        'acknowledged_similar_products',
     ];
 
     /**
@@ -46,6 +47,7 @@ class Product extends Model implements HasMedia
         'id' => 'integer',
         'unit_id' => 'integer',
         'category_id' => 'integer',
+        'acknowledged_similar_products' => 'array',
     ];
 
     public $stateMachines = [
@@ -100,6 +102,20 @@ class Product extends Model implements HasMedia
                     ->where('product_id', $this->id)
                     ->orWhere('product_replace_id', $this->id))
                 ->count();
+    }
+
+    /**
+     * Productos parecidos que el solicitante vio al capturar y con los que
+     * decidió continuar.
+     *
+     * @return list<int>
+     */
+    public function acknowledgedSimilarProductIds(): array
+    {
+        return array_map(
+            fn (array $similar): int => (int) $similar['id'],
+            $this->acknowledged_similar_products ?? [],
+        );
     }
 
     public function unit(): BelongsTo

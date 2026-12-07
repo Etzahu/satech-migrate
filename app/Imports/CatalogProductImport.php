@@ -4,6 +4,8 @@ namespace App\Imports;
 
 use App\Models\MeasureUnit;
 use App\Models\Product;
+use App\Services\ProductSimilarity\ProductSimilarityFinder;
+use App\Services\ProductSimilarity\SimilarProduct;
 use DateTimeInterface;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Http\UploadedFile;
@@ -23,6 +25,8 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  * con la plantilla. Es todo o nada: si una fila tiene un error no se registra
  * ninguna, así el solicitante corrige y vuelve a subir el mismo archivo sin
  * duplicar las filas que ya estaban bien.
+ *
+ * @phpstan-type ImportRowSimilarities array{row: int, description: string, matches: list<array{description: string, source: string, code: string|null, percentage: int, measuresDiffer: bool}>}
  */
 class CatalogProductImport
 {
@@ -55,9 +59,13 @@ class CatalogProductImport
     ];
 
     /**
-     * @return array{products: EloquentCollection<int, Product>, errors: list<string>}
+     * Si alguna fila se parece a algo del catálogo o a otra fila del archivo,
+     * no registra nada y devuelve las similitudes, hasta que el solicitante
+     * confirme que las revisó ($similarProductsAcknowledged).
+     *
+     * @return array{products: EloquentCollection<int, Product>, errors: list<string>, similarities: list<ImportRowSimilarities>}
      */
-    public function import(UploadedFile|string $file, int $companyId, int $requesterId): array
+    public function import(UploadedFile|string $file, int $companyId, int $requesterId, bool $similarProductsAcknowledged = false): array
     {
         try {
             $rows = $this->readRows($file);
@@ -131,7 +139,7 @@ class CatalogProductImport
                 continue;
             }
 
-            $attributes[] = [
+            $attributes[$rowNumber] = [
                 'name' => $description,
                 'code' => 'Sin código asignado',
                 'unit_id' => $unitId,
@@ -145,11 +153,89 @@ class CatalogProductImport
             return $this->failed($errors);
         }
 
+        $catalogMatches = $this->catalogMatchesByRow($attributes, $companyId);
+        $similarities = $this->similarities($attributes, $catalogMatches, $companyId);
+
+        if ($similarities !== [] && ! $similarProductsAcknowledged) {
+            return ['products' => new EloquentCollection, 'errors' => [], 'similarities' => $similarities];
+        }
+
+        foreach ($catalogMatches as $rowNumber => $matches) {
+            $attributes[$rowNumber]['acknowledged_similar_products'] = $matches
+                ->map(fn (SimilarProduct $similar): array => ['id' => $similar->product->id, 'score' => round($similar->score, 2)])
+                ->all() ?: null;
+        }
+
         $products = DB::transaction(fn (): EloquentCollection => new EloquentCollection(
-            array_map(fn (array $productAttributes): Product => Product::create($productAttributes), $attributes),
+            array_map(fn (array $productAttributes): Product => Product::create($productAttributes), array_values($attributes)),
         ));
 
-        return ['products' => $products, 'errors' => []];
+        return ['products' => $products, 'errors' => [], 'similarities' => []];
+    }
+
+    /**
+     * Lo que el catálogo de la empresa tiene parecido a cada fila.
+     *
+     * @param  array<int, array<string, mixed>>  $attributes  por fila de Excel
+     * @return array<int, Collection<int, SimilarProduct>>
+     */
+    private function catalogMatchesByRow(array $attributes, int $companyId): array
+    {
+        $finder = app(ProductSimilarityFinder::class);
+
+        return array_map(
+            fn (array $productAttributes): Collection => $finder->find($productAttributes['name'], $companyId),
+            $attributes,
+        );
+    }
+
+    /**
+     * Filas que se parecen a algo del catálogo o a una fila anterior del mismo
+     * archivo ("tornillo 1/8" en la fila 3 y "tornillos de 1/8" en la 9).
+     *
+     * @param  array<int, array<string, mixed>>  $attributes  por fila de Excel
+     * @param  array<int, Collection<int, SimilarProduct>>  $catalogMatches
+     * @return list<ImportRowSimilarities>
+     */
+    private function similarities(array $attributes, array $catalogMatches, int $companyId): array
+    {
+        $finder = app(ProductSimilarityFinder::class);
+        $similarities = [];
+        $previousRows = [];
+
+        foreach ($attributes as $rowNumber => $productAttributes) {
+            $matches = $catalogMatches[$rowNumber]
+                ->map(fn (SimilarProduct $similar): array => [
+                    'description' => trim($similar->product->name),
+                    'source' => $similar->product->status === 'pendiente' ? 'Solicitud pendiente' : 'En catálogo',
+                    'code' => $similar->product->code,
+                    'percentage' => $similar->percentage(),
+                    'measuresDiffer' => $similar->measuresDiffer,
+                ])
+                ->all();
+
+            foreach ($previousRows as $previousRowNumber => $previousDescription) {
+                $comparison = $finder->compareDescriptions($productAttributes['name'], $previousDescription, $companyId);
+
+                if ($comparison !== null) {
+                    $matches[] = [
+                        'description' => $previousDescription,
+                        'source' => "Fila {$previousRowNumber} del archivo",
+                        'code' => null,
+                        'percentage' => (int) round($comparison['score'] * 100),
+                        'measuresDiffer' => $comparison['measuresDiffer'],
+                    ];
+                }
+            }
+
+            $previousRows[$rowNumber] = $productAttributes['name'];
+
+            if ($matches !== []) {
+                $similarities[] = ['row' => $rowNumber, 'description' => $productAttributes['name'], 'matches' => $matches];
+            }
+        }
+
+        return $similarities;
     }
 
     /**
@@ -185,7 +271,7 @@ class CatalogProductImport
             [
                 'Columna' => 'Notas',
                 'Ejemplo' => '',
-                'Qué capturar' => 'Un elemento por fila, máximo '.self::MAX_ROWS.' por archivo. Si una fila tiene un error no se registra ninguna. La ficha técnica (PDF) no se carga por Excel.',
+                'Qué capturar' => 'Un elemento por fila, máximo '.self::MAX_ROWS.' por archivo. Si una fila tiene un error no se registra ninguna. Si alguna se parece a algo del catálogo o a otra fila, se te mostrará para que confirmes antes de registrar. La ficha técnica (PDF) no se carga por Excel.',
             ],
         ]);
 
@@ -269,10 +355,10 @@ class CatalogProductImport
 
     /**
      * @param  list<string>  $errors
-     * @return array{products: EloquentCollection<int, Product>, errors: list<string>}
+     * @return array{products: EloquentCollection<int, Product>, errors: list<string>, similarities: list<ImportRowSimilarities>}
      */
     private function failed(array $errors): array
     {
-        return ['products' => new EloquentCollection, 'errors' => $errors];
+        return ['products' => new EloquentCollection, 'errors' => $errors, 'similarities' => []];
     }
 }
