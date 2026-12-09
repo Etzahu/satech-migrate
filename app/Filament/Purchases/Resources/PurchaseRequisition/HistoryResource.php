@@ -54,6 +54,7 @@ class HistoryResource extends Resource
             auth()->user()->hasRole('visor_requisiciones') ||
             auth()->user()->hasRole('informativo_compras') ||
             auth()->user()->hasRole('comprador') ||
+            auth()->user()->hasRole('super_admin') ||
             auth()->user()->hasRole('administrador_compras');
     }
 
@@ -405,6 +406,58 @@ class HistoryResource extends Resource
                                 Notification::make()
                                     ->title('Error al cancelar la requisición')
                                     ->body('No se pudo cancelar la requisición: '.$e->getMessage())
+                                    ->danger()
+                                    ->send();
+                            }
+                        }),
+                    // Salta las firmas que falten: la requisición queda aprobada
+                    // desde el nivel de revisión en que esté y pasa a asignación
+                    // de comprador. El motivo queda en el historial.
+                    Actions\Action::make('liberar_requisicion')
+                        ->label('Liberar requisición')
+                        ->icon('heroicon-m-check-badge')
+                        ->color('success')
+                        ->visible(fn (PurchaseRequisition $record) => auth()->user()->hasRole('super_admin')
+                            && $record->canBeReleasedByAdmin())
+                        ->requiresConfirmation()
+                        ->modalHeading('¿Liberar la requisición?')
+                        ->modalDescription('La requisición pasa directo a «aprobado por DG» desde el nivel de revisión en que esté, sin las firmas que falten, y queda lista para asignarle comprador. Se avisará como en cualquier requisición aprobada.')
+                        ->schema([
+                            Forms\Components\Textarea::make('motivo')
+                                ->label('Motivo')
+                                ->required(),
+                        ])
+                        ->modalSubmitActionLabel('Sí, liberar la requisición')
+                        ->modalCancelActionLabel('No, volver')
+                        ->action(function (PurchaseRequisition $record, array $data) {
+                            if (! auth()->user()->hasRole('super_admin') || ! $record->canBeReleasedByAdmin()) {
+                                Notification::make()
+                                    ->title('La requisición ya no se puede liberar')
+                                    ->body("La requisición {$record->folio} ya está en «{$record->status}».")
+                                    ->warning()
+                                    ->send();
+
+                                return;
+                            }
+
+                            try {
+                                $record->status()->transitionTo('aprobado por DG', [
+                                    'respuesta' => $data['motivo'],
+                                    'liberado_por_administrador' => true,
+                                    'admin_id' => auth()->id(),
+                                    'admin_name' => auth()->user()->name,
+                                    'previous_state' => $record->status,
+                                ]);
+
+                                Notification::make()
+                                    ->title('Requisición liberada')
+                                    ->body("La requisición {$record->folio} quedó aprobada y lista para asignar comprador.")
+                                    ->success()
+                                    ->send();
+                            } catch (\Exception $e) {
+                                Notification::make()
+                                    ->title('Error al liberar la requisición')
+                                    ->body('No se pudo liberar la requisición: '.$e->getMessage())
                                     ->danger()
                                     ->send();
                             }

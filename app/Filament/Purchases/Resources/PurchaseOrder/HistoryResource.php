@@ -375,6 +375,58 @@ class HistoryResource extends Resource
                                     ->send();
                             }
                         }),
+                    // Salta las firmas que falten: la orden sale al proveedor
+                    // desde el nivel de revisión en que esté. El motivo queda en
+                    // el historial, porque nadie más firmó.
+                    Actions\Action::make('liberar_orden')
+                        ->label('Liberar Orden')
+                        ->icon('heroicon-m-check-badge')
+                        ->color('success')
+                        ->visible(fn (PurchaseOrder $record) => auth()->user()->hasRole('super_admin')
+                            && $record->canBeReleasedByAdmin())
+                        ->requiresConfirmation()
+                        ->modalHeading('¿Liberar la orden?')
+                        ->modalDescription('La orden pasa directo a «autorizada para proveedor» desde el nivel de revisión en que esté, sin las firmas que falten. Se avisará al comprador como en cualquier orden autorizada.')
+                        ->schema([
+                            Forms\Components\Textarea::make('motivo')
+                                ->label('Motivo')
+                                ->required(),
+                        ])
+                        ->modalSubmitActionLabel('Sí, liberar la orden')
+                        ->modalCancelActionLabel('No, volver')
+                        ->action(function (PurchaseOrder $record, array $data) {
+                            if (! auth()->user()->hasRole('super_admin') || ! $record->canBeReleasedByAdmin()) {
+                                Notification::make()
+                                    ->title('La orden ya no se puede liberar')
+                                    ->body("La orden {$record->folio} ya está en «{$record->status}».")
+                                    ->warning()
+                                    ->send();
+
+                                return;
+                            }
+
+                            try {
+                                $record->status()->transitionTo('autorizada para proveedor', [
+                                    'respuesta' => $data['motivo'],
+                                    'liberado_por_administrador' => true,
+                                    'admin_id' => auth()->id(),
+                                    'admin_name' => auth()->user()->name,
+                                    'previous_state' => $record->status,
+                                ]);
+
+                                Notification::make()
+                                    ->title('Orden liberada')
+                                    ->body("La orden {$record->folio} quedó autorizada para proveedor.")
+                                    ->success()
+                                    ->send();
+                            } catch (\Exception $e) {
+                                Notification::make()
+                                    ->title('Error al liberar la orden')
+                                    ->body('No se pudo liberar la orden: '.$e->getMessage())
+                                    ->danger()
+                                    ->send();
+                            }
+                        }),
                     Actions\Action::make('ver_partidas')
                         ->label('Ver Partidas')
                         ->icon('heroicon-m-list-bullet')

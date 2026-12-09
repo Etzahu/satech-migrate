@@ -29,8 +29,10 @@ class PurchaseOrderStateMachine extends StateMachine
         return [
             // Wildcard: permite reasignar, devolver o cancelar desde cualquier
             // estado. El comodín no distingue una orden abierta de una que ya
-            // terminó; para cancelar, eso lo decide canBeCancelledByAdmin().
-            '*' => ['requisición reasignada', 'cadena reasignada', 'devuelto por administrador', 'cancelado por administrador'],
+            // terminó; para cancelar, eso lo decide canBeCancelledByAdmin(), y
+            // para liberar sin las firmas que falten, canBeReleasedByAdmin().
+            // Va en el comodín para que canBe() no la ofrezca en las bandejas.
+            '*' => ['requisición reasignada', 'cadena reasignada', 'devuelto por administrador', 'cancelado por administrador', 'autorizada para proveedor'],
 
             'borrador' => [
                 'revisión gerente de compras',

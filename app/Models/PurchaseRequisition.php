@@ -63,6 +63,18 @@ class PurchaseRequisition extends Model implements Auditable, HasMedia
         'approval_chain_id',
     ];
 
+    /**
+     * Estados en que la requisición espera la firma de alguien más.
+     *
+     * @var list<string>
+     */
+    public const REVIEW_STATUSES = [
+        'revisión por almacén',
+        'revisión',
+        'aprobado por revisor',
+        'aprobado por gerencia',
+    ];
+
     protected $cascadeDeletes = ['items'];
 
     protected $dates = ['deleted_at'];
@@ -227,6 +239,16 @@ class PurchaseRequisition extends Model implements Auditable, HasMedia
         }
 
         return $this->markVacancies($progress);
+    }
+
+    /**
+     * ¿El super administrador puede liberarla sin las firmas que falten? Solo
+     * mientras espera la firma de alguien; borrador o devuelta sigue en manos
+     * del solicitante.
+     */
+    public function canBeReleasedByAdmin(): bool
+    {
+        return in_array($this->status, self::REVIEW_STATUSES, true);
     }
 
     /**

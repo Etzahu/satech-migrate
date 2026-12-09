@@ -73,12 +73,14 @@
             ['key' => 'requisition', 'flow' => $this->getRequisitionFlow(), 'notes' => [
                 'Las requisiciones de servicio omiten la revisión por almacén y pasan directo a revisión.',
                 'La «cadena reasignada» y el «comprador reasignado» pueden ocurrir desde cualquier estado del flujo.',
+                'El super administrador puede liberar una requisición en revisión: pasa directo a «aprobado por DG» sin las firmas que falten.',
                 'El porcentaje de cada tarjeta indica el avance de la requisición en el proceso.',
             ]],
             ['key' => 'order', 'flow' => $this->getOrderFlow(), 'notes' => [
                 'La segunda autorización (DG nivel 2) solo aplica cuando el total supera $300,000 MXN o $15,000 USD; algunos proveedores están exentos.',
                 'Los proveedores de la lista especial siguen el flujo directo de revisión con Dirección General.',
                 'La «cadena reasignada», la «requisición reasignada» y el «devuelto por administrador» pueden ocurrir desde cualquier estado.',
+                'El super administrador puede liberar una orden en revisión: pasa directo a «autorizada para proveedor» sin las firmas que falten.',
             ]],
         ] as $diagram)
             <section x-show="tab === '{{ $diagram['key'] }}'" x-cloak class="space-y-4"

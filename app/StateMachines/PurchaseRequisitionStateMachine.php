@@ -21,8 +21,10 @@ class PurchaseRequisitionStateMachine extends StateMachine
     {
         return [
             // El comodín no distingue una requisición abierta de una que ya
-            // terminó; para cancelar, eso lo decide canBeCancelledByAdmin().
-            '*' => ['comprador reasignado', 'cerrada', 'revisión por almacén', 'revisión', 'cadena reasignada', 'cancelado por administrador'],
+            // terminó; para cancelar, eso lo decide canBeCancelledByAdmin(), y
+            // para liberar sin las firmas que falten, canBeReleasedByAdmin().
+            // Va en el comodín para que canBe() no la ofrezca en las bandejas.
+            '*' => ['comprador reasignado', 'cerrada', 'revisión por almacén', 'revisión', 'cadena reasignada', 'cancelado por administrador', 'aprobado por DG'],
             'borrador' => ['revisión por almacén', 'revisión', 'aprobado por revisor'],
 
             'devuelto por revisor' => ['revisión por almacén', 'revisión'],
