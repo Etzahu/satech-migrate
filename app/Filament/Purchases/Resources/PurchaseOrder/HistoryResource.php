@@ -386,7 +386,7 @@ class HistoryResource extends Resource
                             && $record->canBeReleasedByAdmin())
                         ->requiresConfirmation()
                         ->modalHeading('¿Liberar la orden?')
-                        ->modalDescription('La orden pasa directo a «autorizada para proveedor» desde el nivel de revisión en que esté, sin las firmas que falten. Se avisará al comprador como en cualquier orden autorizada.')
+                        ->modalDescription('La orden pasa directo a «autorizada para proveedor» desde borrador o desde el nivel de revisión en que esté, sin las firmas que falten. Se avisará al comprador como en cualquier orden autorizada.')
                         ->schema([
                             Forms\Components\Textarea::make('motivo')
                                 ->label('Motivo')

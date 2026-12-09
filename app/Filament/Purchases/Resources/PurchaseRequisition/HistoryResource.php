@@ -421,7 +421,7 @@ class HistoryResource extends Resource
                             && $record->canBeReleasedByAdmin())
                         ->requiresConfirmation()
                         ->modalHeading('¿Liberar la requisición?')
-                        ->modalDescription('La requisición pasa directo a «aprobado por DG» desde el nivel de revisión en que esté, sin las firmas que falten, y queda lista para asignarle comprador. Se avisará como en cualquier requisición aprobada.')
+                        ->modalDescription('La requisición pasa directo a «aprobado por DG» desde borrador o desde el nivel de revisión en que esté, sin las firmas que falten, y queda lista para asignarle comprador. Se avisará como en cualquier requisición aprobada.')
                         ->schema([
                             Forms\Components\Textarea::make('motivo')
                                 ->label('Motivo')

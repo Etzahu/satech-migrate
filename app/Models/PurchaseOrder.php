@@ -348,12 +348,12 @@ class PurchaseOrder extends Model implements Auditable, HasMedia
 
     /**
      * ¿El super administrador puede liberarla sin las firmas que falten?
-     * Solo mientras espera la firma de alguien: un borrador o una devuelta
-     * siguen en manos del comprador.
+     * Desde borrador o mientras espera la firma de alguien. Una devuelta sigue
+     * en manos del comprador para que la corrija.
      */
     public function canBeReleasedByAdmin(): bool
     {
-        return $this->isInReview();
+        return $this->status === 'borrador' || $this->isInReview();
     }
 
     /**

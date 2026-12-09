@@ -103,6 +103,35 @@ class PurchaseOrderAdminReleaseTest extends TestCase
         Mail::assertSent(Notification::class, fn (Notification $mail) => $mail->hasTo($order->purchaser->email));
     }
 
+    public function test_el_super_admin_libera_una_orden_en_borrador(): void
+    {
+        $this->actingAsRole('super_admin');
+
+        $order = PurchaseOrder::query()
+            ->where('status', 'borrador')
+            ->whereHas('purchaser', fn ($query) => $query->where('active', 1)->whereNotNull('email'))
+            ->whereHas('requisition.approvalChain')
+            ->latest('id')
+            ->first();
+
+        if (! $order) {
+            $this->markTestSkipped('No hay órdenes en borrador con comprador activo para probar.');
+        }
+
+        session(['company_id' => $order->company_id]);
+
+        Livewire::test(ManagePR::class)
+            ->set('activeTab', 'all')
+            ->assertTableActionVisible('liberar_orden', $order)
+            ->callTableAction('liberar_orden', $order, data: ['motivo' => 'Compra urgente autorizada por Dirección.'])
+            ->assertHasNoTableActionErrors();
+
+        $order->refresh();
+
+        $this->assertSame('autorizada para proveedor', $order->status);
+        $this->assertSame('borrador', $order->status()->history()->latest('id')->first()->from);
+    }
+
     public function test_el_motivo_es_obligatorio(): void
     {
         $this->actingAsRole('super_admin');
@@ -144,13 +173,13 @@ class PurchaseOrderAdminReleaseTest extends TestCase
             ->assertTableActionHidden('liberar_orden', $order);
     }
 
-    public function test_solo_una_orden_en_revision_se_puede_liberar(): void
+    public function test_solo_una_orden_en_borrador_o_en_revision_se_puede_liberar(): void
     {
-        foreach (PurchaseOrder::REVIEW_STATUSES as $status) {
+        foreach (['borrador', ...PurchaseOrder::REVIEW_STATUSES] as $status) {
             $this->assertTrue($this->orderIn($status)->canBeReleasedByAdmin(), "Debería poder liberarse en «{$status}».");
         }
 
-        $notInReview = ['borrador', 'devuelto por gerente de compras', 'reabierta para edición', 'autorizada para proveedor', 'cancelado por administrador'];
+        $notInReview = ['devuelto por gerente de compras', 'reabierta para edición', 'autorizada para proveedor', 'cancelado por administrador'];
 
         foreach ($notInReview as $status) {
             $this->assertFalse($this->orderIn($status)->canBeReleasedByAdmin(), "No debería poder liberarse en «{$status}».");

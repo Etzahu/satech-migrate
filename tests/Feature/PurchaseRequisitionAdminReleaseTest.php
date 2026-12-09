@@ -102,6 +102,36 @@ class PurchaseRequisitionAdminReleaseTest extends TestCase
         Mail::assertSent(Notification::class, fn (Notification $mail) => $mail->hasTo($requisition->approvalChain->requester->email));
     }
 
+    public function test_el_super_admin_libera_una_requisicion_en_borrador(): void
+    {
+        $this->actingAsRole('super_admin');
+
+        $requisition = PurchaseRequisition::query()
+            ->where('status', 'borrador')
+            ->whereNotNull('date_delivery')
+            ->whereHas('project')
+            ->whereHas('approvalChain.requester', fn ($query) => $query->where('active', 1)->whereNotNull('email')->whereNotNull('management_id'))
+            ->latest('id')
+            ->first();
+
+        if (! $requisition) {
+            $this->markTestSkipped('No hay requisiciones en borrador con solicitante activo para probar.');
+        }
+
+        session(['company_id' => $requisition->company_id]);
+
+        Livewire::test(ManagePR::class)
+            ->set('activeTab', 'all')
+            ->assertTableActionVisible('liberar_requisicion', $requisition)
+            ->callTableAction('liberar_requisicion', $requisition, data: ['motivo' => 'Compra urgente autorizada por Dirección.'])
+            ->assertHasNoTableActionErrors();
+
+        $requisition->refresh();
+
+        $this->assertSame('aprobado por DG', $requisition->status);
+        $this->assertSame('borrador', $requisition->status()->history()->latest('id')->first()->from);
+    }
+
     public function test_el_motivo_es_obligatorio(): void
     {
         $this->actingAsRole('super_admin');
@@ -128,13 +158,13 @@ class PurchaseRequisitionAdminReleaseTest extends TestCase
             ->assertTableActionHidden('liberar_requisicion', $requisition);
     }
 
-    public function test_solo_una_requisicion_en_revision_se_puede_liberar(): void
+    public function test_solo_una_requisicion_en_borrador_o_en_revision_se_puede_liberar(): void
     {
-        foreach (PurchaseRequisition::REVIEW_STATUSES as $status) {
+        foreach (['borrador', ...PurchaseRequisition::REVIEW_STATUSES] as $status) {
             $this->assertTrue($this->requisitionIn($status)->canBeReleasedByAdmin(), "Debería poder liberarse en «{$status}».");
         }
 
-        $notInReview = ['borrador', 'devuelto por revisor', 'aprobado por DG', 'comprador asignado', 'cerrada', 'cancelado por administrador'];
+        $notInReview = ['devuelto por revisor', 'aprobado por DG', 'comprador asignado', 'cerrada', 'cancelado por administrador'];
 
         foreach ($notInReview as $status) {
             $this->assertFalse($this->requisitionIn($status)->canBeReleasedByAdmin(), "No debería poder liberarse en «{$status}».");

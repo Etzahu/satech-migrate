@@ -242,13 +242,13 @@ class PurchaseRequisition extends Model implements Auditable, HasMedia
     }
 
     /**
-     * ¿El super administrador puede liberarla sin las firmas que falten? Solo
-     * mientras espera la firma de alguien; borrador o devuelta sigue en manos
-     * del solicitante.
+     * ¿El super administrador puede liberarla sin las firmas que falten?
+     * Desde borrador o mientras espera la firma de alguien. Una devuelta sigue
+     * en manos del solicitante para que la corrija.
      */
     public function canBeReleasedByAdmin(): bool
     {
-        return in_array($this->status, self::REVIEW_STATUSES, true);
+        return $this->status === 'borrador' || in_array($this->status, self::REVIEW_STATUSES, true);
     }
 
     /**
