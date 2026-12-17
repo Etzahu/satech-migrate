@@ -79,7 +79,7 @@ class PurchaseOrderStateMachine extends StateMachine
 
     /**
      * Candado para cualquier camino —vista, acción en lote o código—: la orden
-     * no avanza hacia un nivel de la cadena cuyo firmante ya no está activo.
+     * no avanza hacia un nivel de la cadena que nadie puede firmar.
      * Las vistas revisan lo mismo antes, para explicarlo sin una excepción.
      */
     public function validatorForTransition($from, $to, $model): ?Validator

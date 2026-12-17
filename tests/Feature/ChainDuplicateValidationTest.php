@@ -6,6 +6,7 @@ use App\Filament\Purchases\Resources\PurchaseRequisition\ChainResource\Pages\Cre
 use App\Models\PurchaseRequisitionApprovalChain;
 use App\Models\User;
 use Filament\Facades\Filament;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Livewire\Livewire;
 use Tests\TestCase;
@@ -41,10 +42,13 @@ class ChainDuplicateValidationTest extends TestCase
 
         $this->actingAs($admin);
 
+        // De una gerencia que autoriza sus órdenes por rol: solo ahí puede
+        // quedar Autoriza en N/A, y dos de estas pruebas lo dejan vacío.
         $requester = User::query()
             ->where('active', 1)
             ->where('email', 'like', '%@gptservices.com')
             ->whereNotIn('id', PurchaseRequisitionApprovalChain::query()->select('requester_id'))
+            ->whereHas('management', fn (Builder $management) => $management->where('purchase_order_flow', 1))
             ->first();
 
         $reviewer = User::query()
@@ -57,7 +61,7 @@ class ChainDuplicateValidationTest extends TestCase
 
         $authorizers = User::role('autoriza_requisicion_compra')->where('active', 1)->take(2)->pluck('id');
 
-        $this->assertNotNull($requester, 'No hay un solicitante activo sin cadenas para probar.');
+        $this->assertNotNull($requester, 'No hay un solicitante activo sin cadenas en una gerencia por rol para probar.');
         $this->assertNotNull($reviewer, 'No hay un revisor activo para probar.');
         $this->assertNotNull($approver, 'No hay un aprobador activo para probar.');
         $this->assertCount(2, $authorizers, 'Se necesitan dos autorizadores activos para probar.');

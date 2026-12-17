@@ -54,16 +54,27 @@ class PurchaseOrderChainResolver
     ];
 
     /**
-     * Firmantes de la cadena que la orden todavía tiene por delante al pasar
-     * a `$to` y que ya no están activos, como nivel => nombre.
+     * Cómo se nombra un nivel de la cadena que no tiene a nadie.
+     */
+    public const EMPTY_LEVEL = 'N/A, sin nadie en la cadena';
+
+    /**
+     * Niveles de la cadena que la orden todavía tiene por delante al pasar a
+     * `$to` y que nadie puede firmar, como nivel => nombre: el firmante está
+     * dado de baja, se eliminó o el nivel está vacío.
      *
      * Solo aplica por cadena: un nivel por rol lo responde quien tenga el rol,
-     * y si nadie lo tiene se corrige asignándolo, sin tocar la orden. Un
-     * autorizador vacío a propósito no cuenta: es un nivel que no existe.
+     * y si nadie lo tiene se corrige asignándolo, sin tocar la orden.
+     *
+     * Un Autoriza vacío (N/A) sí cuenta. La requisición se salta ese nivel,
+     * pero la orden por cadena no tiene a quién más mandarlo: T903/26 llegó
+     * así a «aprobado por gerente solicitante» y se quedó sin quién la
+     * autorizara (17-dic-2026). Bajo el flujo por rol, que es donde se usa N/A
+     * a propósito (Soldadura y Servicios Técnicos), la orden la autoriza el rol.
      *
      * @return array<string, string>
      */
-    public function inactiveSignersAhead(PurchaseOrder $order, string $to): array
+    public function unavailableSignersAhead(PurchaseOrder $order, string $to): array
     {
         $levels = self::CHAIN_LEVELS_AHEAD[$to] ?? [];
         $chain = $order->requisition?->approvalChain;
@@ -72,46 +83,49 @@ class PurchaseOrderChainResolver
             return [];
         }
 
-        $inactive = [];
+        $unavailable = [];
 
         foreach ($levels as $level) {
             if ($chain->{$level.'_id'} === null) {
+                $unavailable[self::LEVEL_LABELS[$level]] = self::EMPTY_LEVEL;
+
                 continue;
             }
 
             $signer = $chain->{$level};
 
             if (! $signer?->active) {
-                $inactive[self::LEVEL_LABELS[$level]] = $signer?->name ?? 'usuario eliminado';
+                $unavailable[self::LEVEL_LABELS[$level]] = $signer?->name ?? 'usuario eliminado';
             }
         }
 
-        return $inactive;
+        return $unavailable;
     }
 
     /**
      * Por qué la orden no puede pasar a `$to`, o null si puede.
      *
-     * Sin este freno la orden avanza hasta el nivel de alguien dado de baja y
+     * Sin este freno la orden avanza hasta un nivel que nadie puede firmar y
      * ahí se queda: nadie la ve en su bandeja y el aviso no le llega a nadie.
      * Pasó con 17 órdenes de Contratos que Kevin siguió aprobando hacia Sergio
-     * Ordaz cuando ya estaba inactivo (T401/26, el 25-nov-2026).
+     * Ordaz cuando ya estaba inactivo (T401/26, el 25-nov-2026), y con T903/26,
+     * cuya cadena no tenía a nadie en Autoriza.
      */
     public function advanceBlocker(PurchaseOrder $order, string $to): ?string
     {
-        $inactive = $this->inactiveSignersAhead($order, $to);
+        $unavailable = $this->unavailableSignersAhead($order, $to);
 
-        if ($inactive === []) {
+        if ($unavailable === []) {
             return null;
         }
 
-        $signers = collect($inactive)
+        $signers = collect($unavailable)
             ->map(fn (string $name, string $level) => "{$level}: {$name}")
-            ->implode(', ');
+            ->implode('; ');
 
         $requisition = $order->requisition?->folio;
 
-        return "La cadena de la requisición {$requisition} tiene firmantes inactivos ({$signers}), así que la orden se quedaría detenida sin que nadie pueda responderla. "
+        return "La cadena de la requisición {$requisition} tiene niveles que nadie puede firmar ({$signers}), así que la orden se quedaría detenida sin que nadie pueda responderla. "
             .'Pide a Compras que le cambie la cadena en «Verificar requisiciones» o «Verificar órdenes».';
     }
 

@@ -27,6 +27,8 @@ use Tests\TestCase;
  * en Autoriza sin que nadie la viera. Ahora el comprador no puede enviarla, y
  * ni el gerente de compras ni el gerente solicitante pueden aprobarla, hasta
  * que Compras le cambie la cadena. Devolver y cancelar siguen disponibles.
+ * Lo mismo con un Autoriza vacío (N/A): T903/26 llegó así a Autoriza el
+ * 17-dic-2026 y nadie podía autorizarla.
  *
  * Toma una orden real con partidas y proveedor normal, cuelga su requisición
  * de una cadena armada para la prueba y corre dentro de una transacción. El
@@ -42,6 +44,8 @@ class InactiveSignerBrakeTest extends TestCase
 
     private PurchaseOrder $order;
 
+    private PurchaseRequisitionApprovalChain $chain;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -53,7 +57,7 @@ class InactiveSignerBrakeTest extends TestCase
         $this->approver = $this->person('aprueba');
         $this->authorizer = $this->person('autoriza');
 
-        $chain = PurchaseRequisitionApprovalChain::forceCreate([
+        $this->chain = $chain = PurchaseRequisitionApprovalChain::forceCreate([
             'requester_id' => $this->person('solicita')->id,
             'reviewer_id' => $this->person('revisa')->id,
             'approver_id' => $this->approver->id,
@@ -95,6 +99,11 @@ class InactiveSignerBrakeTest extends TestCase
     private function deactivate(User $user): void
     {
         $user->forceFill(['active' => false])->save();
+    }
+
+    private function withoutAuthorizer(): void
+    {
+        $this->chain->forceFill(['authorizer_id' => null])->save();
     }
 
     private function orderIn(string $status, array $attributes = []): PurchaseOrder
@@ -184,6 +193,39 @@ class InactiveSignerBrakeTest extends TestCase
     public function test_el_comprador_no_puede_enviarla_hacia_un_firmante_inactivo(): void
     {
         $this->deactivate($this->authorizer);
+
+        $buyer = $this->person('comprador');
+        $buyer->assignRole('comprador');
+        $this->actingAs($buyer);
+
+        $order = $this->orderIn('borrador', ['purchaser_user_id' => $buyer->id]);
+
+        Livewire::test(PurchaserOrder::class, ['record' => $order->getRouteKey()])
+            ->callAction('Solicitar')
+            ->assertNotified('La orden no puede avanzar');
+
+        $this->assertSame('borrador', $order->fresh()->status);
+    }
+
+    // ── Autoriza vacío (N/A) ────────────────────────────────────────────────
+
+    public function test_el_gerente_solicitante_no_puede_aprobar_si_la_cadena_no_tiene_autorizador(): void
+    {
+        $this->withoutAuthorizer();
+        $order = $this->orderIn('aprobado por gerente de compras');
+        $this->actingAs($this->approver);
+
+        Livewire::test(ApprovalOrder::class, ['record' => $order->getRouteKey()])
+            ->callAction('Capturar respuesta', data: ['response' => 'aprobado por gerente solicitante'])
+            ->assertNotified('La orden no puede avanzar');
+
+        $this->assertSame('aprobado por gerente de compras', $order->fresh()->status);
+        Mail::assertNothingSent();
+    }
+
+    public function test_el_comprador_no_puede_enviarla_si_la_cadena_no_tiene_autorizador(): void
+    {
+        $this->withoutAuthorizer();
 
         $buyer = $this->person('comprador');
         $buyer->assignRole('comprador');

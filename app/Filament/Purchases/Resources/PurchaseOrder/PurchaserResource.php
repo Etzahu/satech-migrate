@@ -1020,8 +1020,9 @@ class PurchaserResource extends Resource implements HasShieldPermissions
     }
 
     /**
-     * Detiene el envío o la aprobación cuando la orden iría hacia un firmante
-     * de la cadena que ya no está activo, y explica a quién pedirle el cambio.
+     * Detiene el envío o la aprobación cuando la orden iría hacia un nivel de
+     * la cadena que nadie puede firmar (firmante dado de baja o Autoriza
+     * vacío), y explica a quién pedirle el cambio.
      *
      * Lo consultan el comprador al enviarla, el gerente de compras y el
      * gerente solicitante al aprobarla. La máquina de estados revisa lo mismo,

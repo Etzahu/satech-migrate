@@ -6,6 +6,7 @@ use App\Filament\Purchases\Resources\PurchaseRequisition\ChainResource\Pages;
 use App\Models\Management;
 use App\Models\PurchaseRequisition;
 use App\Models\PurchaseRequisitionApprovalChain;
+use App\Services\PurchaseOrderChainResolver;
 use Closure;
 use Filament\Actions;
 use Filament\Forms;
@@ -101,17 +102,41 @@ class ChainResource extends Resource
                         : $query->whereHas('roles', fn (Builder $q) => $q->where('name', 'autoriza_requisicion_compra')))
                     ->searchable()
                     ->preload()
-                    // Opcional a propósito: el correo de Operaciones del
-                    // 18-ago-2026 elimina este nivel en las requisiciones de
-                    // Soldadura y Servicios Técnicos. Dejarlo vacío no rompe la
-                    // cadena; la requisición avanza sola por ese paso.
+                    // Opcional solo donde las órdenes se autorizan por rol: el
+                    // correo de Operaciones del 18-ago-2026 elimina este nivel
+                    // en las requisiciones de Soldadura y Servicios Técnicos, y
+                    // ahí la requisición avanza sola por ese paso. En una
+                    // gerencia que autoriza sus órdenes por cadena, la orden
+                    // no tendría a quién mandarse (T903/26, 17-dic-2026).
+                    ->required(fn (Get $get): bool => ! static::ordersAuthorizedByRole($get('requester_id'), (bool) $get('po_flow_excluded')))
+                    ->validationMessages([
+                        'required' => 'Las órdenes de este solicitante las autoriza la cadena: sin nadie en Autoriza se quedarían detenidas. Solo puede quedar en N/A si su gerencia autoriza las órdenes por rol.',
+                    ])
                     ->placeholder('N/A — sin nivel de autorización')
-                    ->helperText('Déjalo vacío si esta cadena no lleva nivel de autorización.'),
+                    ->helperText('Déjalo vacío solo si la gerencia del solicitante autoriza sus órdenes por rol, como Soldadura y Servicios Técnicos.'),
                 Forms\Components\Toggle::make('po_flow_excluded')
                     ->label('Excluir del flujo de orden por rol')
                     ->helperText('Marcar solo si esta cadena debe conservar su propio aprobador y autorizador en las órdenes, pese a que su gerencia use el flujo por rol.')
                     ->visible(fn ($record) => (bool) $record?->requester?->management?->purchase_order_flow),
             ]);
+    }
+
+    /**
+     * ¿Las órdenes que salgan de una cadena con este solicitante se autorizan
+     * por rol? Solo entonces puede quedar vacío Autoriza.
+     */
+    protected static function ordersAuthorizedByRole(mixed $requesterId, bool $excludedFromRoleFlow): bool
+    {
+        if (blank($requesterId)) {
+            return false;
+        }
+
+        $chain = new PurchaseRequisitionApprovalChain([
+            'requester_id' => $requesterId,
+            'po_flow_excluded' => $excludedFromRoleFlow,
+        ]);
+
+        return app(PurchaseOrderChainResolver::class)->chainUsesRoleFlow($chain);
     }
 
     /**

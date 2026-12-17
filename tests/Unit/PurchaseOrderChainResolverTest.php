@@ -210,9 +210,9 @@ class PurchaseOrderChainResolverTest extends TestCase
             $this->signer(168, 'Sergio', active: false),
         );
 
-        $this->assertSame(['Autoriza' => 'Sergio'], $this->resolver->inactiveSignersAhead($order, 'aprobado por gerente solicitante'));
-        $this->assertSame(['Autoriza' => 'Sergio'], $this->resolver->inactiveSignersAhead($order, 'aprobado por gerente de compras'));
-        $this->assertSame(['Autoriza' => 'Sergio'], $this->resolver->inactiveSignersAhead($order, 'revisión gerente de compras'));
+        $this->assertSame(['Autoriza' => 'Sergio'], $this->resolver->unavailableSignersAhead($order, 'aprobado por gerente solicitante'));
+        $this->assertSame(['Autoriza' => 'Sergio'], $this->resolver->unavailableSignersAhead($order, 'aprobado por gerente de compras'));
+        $this->assertSame(['Autoriza' => 'Sergio'], $this->resolver->unavailableSignersAhead($order, 'revisión gerente de compras'));
         $this->assertStringContainsString('Autoriza: Sergio', $this->resolver->advanceBlocker($order, 'aprobado por gerente solicitante'));
     }
 
@@ -224,8 +224,8 @@ class PurchaseOrderChainResolverTest extends TestCase
             $this->signer(334, 'Diego', active: true),
         );
 
-        $this->assertSame(['Aprueba' => 'Kevin'], $this->resolver->inactiveSignersAhead($order, 'revisión gerente de compras'));
-        $this->assertSame(['Aprueba' => 'Kevin'], $this->resolver->inactiveSignersAhead($order, 'aprobado por gerente de compras'));
+        $this->assertSame(['Aprueba' => 'Kevin'], $this->resolver->unavailableSignersAhead($order, 'revisión gerente de compras'));
+        $this->assertSame(['Aprueba' => 'Kevin'], $this->resolver->unavailableSignersAhead($order, 'aprobado por gerente de compras'));
     }
 
     public function test_no_frena_por_un_nivel_que_ya_quedo_atras(): void
@@ -238,7 +238,7 @@ class PurchaseOrderChainResolverTest extends TestCase
             $this->signer(334, 'Diego', active: true),
         );
 
-        $this->assertSame([], $this->resolver->inactiveSignersAhead($order, 'aprobado por gerente solicitante'));
+        $this->assertSame([], $this->resolver->unavailableSignersAhead($order, 'aprobado por gerente solicitante'));
         $this->assertNull($this->resolver->advanceBlocker($order, 'aprobado por gerente solicitante'));
     }
 
@@ -251,19 +251,53 @@ class PurchaseOrderChainResolverTest extends TestCase
         );
 
         foreach (['devuelto por gerente de compras', 'devuelto por gerente solicitante', 'cancelado por gerente solicitante', 'cadena reasignada'] as $to) {
-            $this->assertSame([], $this->resolver->inactiveSignersAhead($order, $to), $to);
+            $this->assertSame([], $this->resolver->unavailableSignersAhead($order, $to), $to);
         }
     }
 
-    public function test_un_autorizador_vacio_a_proposito_no_frena(): void
+    public function test_un_autorizador_vacio_frena_si_la_orden_va_por_cadena(): void
     {
+        // T903/26: la requisición se saltó el N/A, pero la orden no tenía a
+        // quién mandarse después de que Diego la aprobó.
         $order = $this->withSigners(
             $this->order([], gerenciaEnFlujo: false),
-            $this->signer(227, 'Kevin', active: true),
+            $this->signer(334, 'Diego', active: true),
+            null,
+        );
+        $empty = ['Autoriza' => PurchaseOrderChainResolver::EMPTY_LEVEL];
+
+        $this->assertSame($empty, $this->resolver->unavailableSignersAhead($order, 'revisión gerente de compras'));
+        $this->assertSame($empty, $this->resolver->unavailableSignersAhead($order, 'aprobado por gerente de compras'));
+        $this->assertSame($empty, $this->resolver->unavailableSignersAhead($order, 'aprobado por gerente solicitante'));
+        $this->assertStringContainsString('Autoriza: N/A', $this->resolver->advanceBlocker($order, 'aprobado por gerente solicitante'));
+    }
+
+    public function test_un_autorizador_vacio_no_frena_bajo_el_flujo_por_rol(): void
+    {
+        // Soldadura y Servicios Técnicos usan N/A a propósito: la orden la
+        // autoriza quien tenga el rol, no la cadena.
+        $order = $this->withSigners(
+            $this->order([], gerenciaEnFlujo: true),
+            $this->signer(334, 'Diego', active: true),
             null,
         );
 
-        $this->assertSame([], $this->resolver->inactiveSignersAhead($order, 'revisión gerente de compras'));
+        $this->assertSame([], $this->resolver->unavailableSignersAhead($order, 'aprobado por gerente solicitante'));
+        $this->assertNull($this->resolver->advanceBlocker($order, 'aprobado por gerente solicitante'));
+    }
+
+    public function test_un_autorizador_vacio_frena_si_la_cadena_esta_excluida_del_flujo_por_rol(): void
+    {
+        $order = $this->withSigners(
+            $this->order([], gerenciaEnFlujo: true, cadenaExcluida: true),
+            $this->signer(334, 'Diego', active: true),
+            null,
+        );
+
+        $this->assertSame(
+            ['Autoriza' => PurchaseOrderChainResolver::EMPTY_LEVEL],
+            $this->resolver->unavailableSignersAhead($order, 'aprobado por gerente solicitante'),
+        );
     }
 
     public function test_un_firmante_eliminado_tambien_frena(): void
@@ -275,7 +309,7 @@ class PurchaseOrderChainResolverTest extends TestCase
         );
         $order->requisition->approvalChain->authorizer_id = 999;
 
-        $this->assertSame(['Autoriza' => 'usuario eliminado'], $this->resolver->inactiveSignersAhead($order, 'aprobado por gerente solicitante'));
+        $this->assertSame(['Autoriza' => 'usuario eliminado'], $this->resolver->unavailableSignersAhead($order, 'aprobado por gerente solicitante'));
     }
 
     public function test_bajo_el_flujo_por_rol_la_cadena_no_frena(): void
@@ -287,7 +321,7 @@ class PurchaseOrderChainResolverTest extends TestCase
             $this->signer(168, 'Sergio', active: false),
         );
 
-        $this->assertSame([], $this->resolver->inactiveSignersAhead($order, 'revisión gerente de compras'));
+        $this->assertSame([], $this->resolver->unavailableSignersAhead($order, 'revisión gerente de compras'));
     }
 
     public function test_participates_cubre_los_dos_niveles(): void

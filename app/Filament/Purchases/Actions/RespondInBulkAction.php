@@ -111,7 +111,7 @@ class RespondInBulkAction extends BulkAction
 
             // La máquina de estados también la detiene, pero aquí se reporta
             // con su motivo en vez de mezclarla con las que fallaron.
-            if ($record instanceof PurchaseOrder && $resolver->inactiveSignersAhead($record, $response) !== []) {
+            if ($record instanceof PurchaseOrder && $resolver->unavailableSignersAhead($record, $response) !== []) {
                 $blocked[] = $record->folio;
 
                 continue;
@@ -144,7 +144,7 @@ class RespondInBulkAction extends BulkAction
         }
 
         if ($blocked !== []) {
-            $lines[] = 'Detenidas porque su cadena tiene un firmante inactivo más adelante: '.e(implode(', ', $blocked)).'. Pide a Compras que les cambie la cadena en «Verificar requisiciones» o «Verificar órdenes».';
+            $lines[] = 'Detenidas porque su cadena tiene más adelante un nivel que nadie puede firmar: '.e(implode(', ', $blocked)).'. Pide a Compras que les cambie la cadena en «Verificar requisiciones» o «Verificar órdenes».';
         }
 
         if ($failed !== []) {
