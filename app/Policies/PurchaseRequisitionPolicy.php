@@ -2,8 +2,8 @@
 
 namespace App\Policies;
 
-use App\Models\User;
 use App\Models\PurchaseRequisition;
+use App\Models\User;
 use App\Services\PurchaseInformedService;
 use Illuminate\Auth\Access\HandlesAuthorization;
 
@@ -15,22 +15,27 @@ class PurchaseRequisitionPolicy
     {
         return $user->can('view_review_warehouse_purchase::requisition');
     }
+
     public function viewReview(User $user): bool
     {
         return $user->can('view_review_purchase::requisition');
     }
+
     public function viewApprove(User $user): bool
     {
         return $user->can('view_approve_purchase::requisition');
     }
+
     public function viewAuthorize(User $user): bool
     {
         return $user->can('view_authorize_purchase::requisition');
     }
+
     public function assign(User $user): bool
     {
         return $user->can('view_assing_purchase::requisition::requester');
     }
+
     /**
      * Determine whether the user can view any models.
      */
@@ -40,7 +45,30 @@ class PurchaseRequisitionPolicy
     }
 
     /**
+     * Roles que ven cualquier requisición sin estar en su cadena.
+     *
+     * Antes venían tres ids sueltos: 106 (Dirección Administrativa), 199 y 306
+     * (las cuentas de sistemas). Cada uno se sostiene solo por su rol, así que
+     * un cambio de persona ya no obliga a tocar código.
+     *
+     * @var list<string>
+     */
+    private const STAFF_ROLES = [
+        'revisa_almacen_requisicion_compra',
+        'gerente_compras',
+        'comprador',
+        'libera_orden_compra',
+        'super_admin',
+        'administrador_compras',
+    ];
+
+    /**
      * Determine whether the user can view the model.
+     *
+     * Las tablas la evalúan una vez por fila, así que lo barato va primero: el
+     * permiso y los roles salen de lo que el usuario ya trae cargado, y la
+     * cadena y el comprador son columnas de la requisición. Solo quien no pasa
+     * por ahí llega a la consulta del nivel informativo.
      *
      * El informativo entra por su propia rama: no depende del permiso base ni
      * de estar en la cadena, y sin esto la bandeja lista la requisición pero
@@ -48,27 +76,32 @@ class PurchaseRequisitionPolicy
      */
     public function view(User $user, PurchaseRequisition $purchaseRequisition): bool
     {
-        if (app(PurchaseInformedService::class)->isInformed($user, $purchaseRequisition)) {
+        if (
+            $user->can('view_purchase::requisition::requester') &&
+            ($user->hasAnyRole(self::STAFF_ROLES) || $this->isSignerOrPurchaser($user, $purchaseRequisition))
+        ) {
             return true;
         }
 
-        // Antes venían tres ids sueltos: 106 (Dirección Administrativa), 199 y
-        // 306 (las cuentas de sistemas). Cada uno se sostiene solo por su rol,
-        // así que un cambio de persona ya no obliga a tocar código.
-        $usersRoles = User::withRole([
-            'revisa_almacen_requisicion_compra',
-            'gerente_compras',
-            'comprador',
-            'libera_orden_compra',
-            'super_admin',
-            'administrador_compras',
-        ])->pluck('id')->toArray();
+        return app(PurchaseInformedService::class)->isInformed($user, $purchaseRequisition);
+    }
 
-        $allowedIds = $purchaseRequisition->approvalChain?->only(['requester_id', 'reviewer_id', 'approver_id', 'authorizer_id']) ?? [];
-        $allowedIds = array_values(array_filter(array_merge($allowedIds, $usersRoles)));
-        $allowedIds[] = $purchaseRequisition->purchaser?->id;
+    /**
+     * ¿Firma en la cadena de la requisición o es su comprador asignado?
+     */
+    private function isSignerOrPurchaser(User $user, PurchaseRequisition $purchaseRequisition): bool
+    {
+        $chain = $purchaseRequisition->approvalChain;
 
-        return $user->can('view_purchase::requisition::requester') && in_array($user->id, $allowedIds);
+        $allowedIds = array_filter([
+            $chain?->requester_id,
+            $chain?->reviewer_id,
+            $chain?->approver_id,
+            $chain?->authorizer_id,
+            $purchaseRequisition->assign_user_id,
+        ]);
+
+        return in_array($user->id, $allowedIds);
     }
 
     /**
@@ -91,10 +124,10 @@ class PurchaseRequisitionPolicy
             'devuelto por gerencia',
             'devuelto por DG',
             'devuelto por comprador',
-            'devuelto por gerente de compras'
+            'devuelto por gerente de compras',
         ];
 
-        return ($user->can('update_purchase::requisition::requester') &&  in_array($purchaseRequisition->status, $states)) || $user->hasRole('super_admin') || $user->hasRole('administrador_compras');
+        return ($user->can('update_purchase::requisition::requester') && in_array($purchaseRequisition->status, $states)) || $user->hasRole('super_admin') || $user->hasRole('administrador_compras');
     }
 
     /**
