@@ -121,8 +121,9 @@ class PurchaseProviderResource extends Resource
                                 Forms\Components\TextInput::make('bank_account_number')
                                     ->label('Clabe')
                                     ->maxLength(30)
-                                    ->default('')
-                                    ->nullable(),
+                                    ->nullable()
+                                    // Filament convierte '' en null y la columna no lo admite.
+                                    ->dehydrateStateUsing(fn (?string $state): string => $state ?? ''),
                             ]),
                         Schemas\Components\Tabs\Tab::make('Documentacion')
                             ->schema([
